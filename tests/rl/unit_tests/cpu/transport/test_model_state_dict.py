@@ -389,11 +389,13 @@ def test_gpu_fetch_reads_through_staging_buffers(monkeypatch):
         close.assert_awaited_once_with()
 
 
-def test_gpu_fetch_unpacks_staged_pieces(monkeypatch):
+def test_gpu_fetch_unpacks_staged_pieces_across_chunks(monkeypatch):
     config = ModelStateDictTransport.Config(backend="nixl")
     monkeypatch.setattr(m, "new_transport", lambda backend: _FakeTransport())
     # Staging buffers on CPU.
     monkeypatch.setattr(torch.accelerator, "current_accelerator", lambda: None)
+    # Five 12-byte rows of a [8, 3] float32 piece fit a buffer.
+    monkeypatch.setattr(m, "_GPU_STAGING_NBYTES", 64)
     full = torch.arange(8 * 6, dtype=torch.float32).reshape(8, 6)
     boxes = {}
     monkeypatch.setattr(
@@ -419,11 +421,13 @@ def test_gpu_fetch_unpacks_staged_pieces(monkeypatch):
     generator.connect_generator_gpu(
         [layout], sources=sources, rank=0, generator_index=0
     )
-    # The staged pieces of w are packed.
-    assert set(generator._gpu_packed) == {"w"}
     destination = {"w": torch.zeros_like(full)}
     generator.read_into(destination)
     torch.testing.assert_close(destination["w"], full, rtol=0, atol=0)
+    # The two [8, 3] column pieces are read in chunks of rows [0, 5), then [5, 8)
+    # and [0, 1) of the second piece, then [1, 6), then [6, 8).
+    assert len(generator._transport.read_batches) == 4
+    assert all(memory.data.numel() <= 64 for memory in generator._transport.registered)
 
 
 def test_shared_rank_layouts():
