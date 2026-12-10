@@ -465,9 +465,9 @@ class MuseSparkTransformerBlock(TransformerBlock):
         )
         remat.recompute_needs_tensor(attention_output_TD)
         attention_branch_TD = self.post_attention_norm(attention_output_TD)
-        stream_TD = self.attention_residual(x, attention_branch_TD)
-
-        ffn_input_TD = self.ffn_norm(stream_TD).to(self.branch_dtype)
+        stream_TD, ffn_input_TD = self._attention_residual_and_ffn_norm(
+            x, attention_branch_TD
+        )
         if isinstance(self.feed_forward, MoE):
             ffn_output_TD = self.feed_forward(
                 ffn_input_TD,
@@ -479,6 +479,24 @@ class MuseSparkTransformerBlock(TransformerBlock):
         remat.recompute_needs_tensor(ffn_output_TD)
         ffn_branch_TD = self.post_ffn_norm(ffn_output_TD)
         return self.ffn_residual(stream_TD, ffn_branch_TD)
+
+    @local_compile("muse_spark_residual_and_norm", batch_invariant=False)
+    def _attention_residual_and_ffn_norm(
+        self,
+        x_TD: torch.Tensor,
+        attention_branch_TD: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Return the new FP32 residual stream and the FFN input.
+
+        With ``muse_spark_residual_and_norm`` in ``local_compile.regions``, the
+        residual, ``ffn_norm`` and the cast to the branch dtype compile into one
+        region (the modules' own regions inline), so the stream is not read back
+        from memory for the norm and the FP32 norm output is never stored. The
+        BF16 attention branch stays a region input, so its rounding does not
+        change.
+        """
+        stream_TD = self.attention_residual(x_TD, attention_branch_TD)
+        return stream_TD, self.ffn_norm(stream_TD).to(self.branch_dtype)
 
 
 class MuseSparkModel(Decoder):
