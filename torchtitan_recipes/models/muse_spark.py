@@ -779,6 +779,11 @@ def _muse_spark_816b_mxfp8_spmd_64_benchmark_cp1(
         scratch_capacity_factor=1.0,
     )
     config.debug.deterministic = True
+    # c4_test documents average about 470 tokens with a 200K-vocabulary
+    # tokenizer (o200k_base as a proxy), so 64 slots, one per 512 tokens, run
+    # out before the row does and about 15% of slots are padding. 128 slots
+    # fill every row.
+    config.dataloader = replace(config.dataloader, max_num_documents=128)
     config = mxfp8_lm_head(config)
     regions = config.model.local_compile.regions
     if "moe_router_topk" not in regions:

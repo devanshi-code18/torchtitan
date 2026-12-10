@@ -28,6 +28,11 @@ routing; [What changed](#what-changed-from-the-baseline) lists the differences.
 | MXFP8 | Candidate, DP64 x CP1 ([stacked](#mxfp8-stacked-recipe)) | 9,754.42 | 624,283 | +103.91% | 3,193.72 | 3.359 | -- | 263.92 | -- |
 | MXFP8 | Baseline, DP8 x CP8 | 4,783.77 | 306,161 | -- | 1,566.28 | 6.850 | 209.84 | 258.07 | 266.90 |
 
+The MXFP8 candidate row was measured with 64 document slots per row. At 64
+slots about 15% of c4_test slots are padding (measured with o200k_base as a
+stand-in tokenizer), so its real-token TPS is about 8,300/GPU. The recipe now
+packs 128 slots, which fills every row; it has not been rerun on 64 GPUs.
+
 Key observations:
 
 - **Throughput:** the candidates are 49.3% (BF16) and 103.9% (MXFP8) faster
