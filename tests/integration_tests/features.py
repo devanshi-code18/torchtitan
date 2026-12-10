@@ -811,6 +811,9 @@ def llama3_debugmodel_lora_tp2_pp2() -> Trainer.Config:
 def llama3_debugmodel_sft() -> Trainer.Config:
     config = sft_debugmodel(seq_len=2048)
     _set_spmd_typechecking(config, typechecking=True)
+    # CI numerics guard: this recipe is compared against a golden. Don't add
+    # local_compile regions; Inductor changes in PyTorch would move the golden.
+    config.model.local_compile.regions = []
     return config
 
 

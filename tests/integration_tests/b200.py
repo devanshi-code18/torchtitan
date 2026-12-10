@@ -60,6 +60,9 @@ def kimi_k3_debugmodel_mm_muon() -> Trainer.Config:
         attn_backend="flex", parallelism=ParallelismConfig(expert_parallel_degree=2)
     )
     _set_spmd_typechecking(config, typechecking=True)
+    # CI numerics guard: this recipe is compared against a golden. Don't add
+    # local_compile regions; Inductor changes in PyTorch would move the golden.
+    config.model.local_compile.regions = []
     config.parallelism.data_parallel_shard_degree = 2
     return config
 
