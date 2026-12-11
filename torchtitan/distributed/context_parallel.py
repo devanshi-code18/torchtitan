@@ -54,11 +54,18 @@ def cp_all_gather_tensors(
     tensors: tuple[torch.Tensor, ...],
     *,
     reduce_dtype: torch.dtype,
+    async_op: bool = False,
 ) -> tuple[torch.Tensor, ...]:
-    """All-gather token-sharded tensors across the CP mesh axis."""
+    """All-gather token-sharded tensors across the CP mesh axis.
+
+    With ``async_op``, the forward all-gather does not wait: the first op that
+    reads the result waits on it, so work issued in between overlaps it. The
+    backward reduce-scatter always waits.
+    """
     cp_group = spmd_mesh_group(MeshAxisName.CP)
     if cp_group is None:
         raise RuntimeError("CP attention requires an active multi-rank CP mesh axis.")
+    async_kwargs = {"async_op": True} if async_op else {}
     return tuple(
         spmd.redistribute(
             tensor,
@@ -66,6 +73,7 @@ def cp_all_gather_tensors(
             src=spmd.S(_TOKEN_DIM),
             dst=spmd.R,
             backward_options={"op_dtype": reduce_dtype},
+            **async_kwargs,
         )
         for tensor in tensors
     )

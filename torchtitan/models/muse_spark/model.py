@@ -33,6 +33,7 @@ from torchtitan.models.common.attention import (
     QKVLinear,
     VarlenAttentionMetadata,
 )
+from torchtitan.models.common.attention.cp_attention import AllGatherKVVarlen
 from torchtitan.models.common.aux_loss import AuxLoss
 from torchtitan.models.common.decoder import Decoder, TransformerBlock
 from torchtitan.models.common.decoder_sharding import (
@@ -187,11 +188,22 @@ class MuseSparkAttention(GQAttention):
         positions: torch.Tensor | None = None,
     ) -> torch.Tensor:
         qkv = self.qkv_linear(x_TD)
+        query_TNH, key_TKH, value_TKH = self._prepare_query_key_value(qkv, positions)
+
+        # Under varlen K/V all-gather CP, start the forward gather before the output
+        # gate's GEMM, which reads only x, so the GEMM hides it. The region follows
+        # inner_attention's save/recompute policy, as in cp_mla.py.
+        cp_kwargs = {}
+        if isinstance(self.inner_attention, AllGatherKVVarlen):
+            key_TKH, value_TKH = remat.region(
+                self.inner_attention.start_kv_all_gather,
+                self.remat_region_name("cp_all_gather"),
+                recompute=self.remat_should_recompute("inner_attention"),
+            )(key_TKH, value_TKH)
+            cp_kwargs["kv_gathered"] = True
         output_gate_TO = None
         if self.output_gate is not None:
             output_gate_TO = self.output_gate(x_TD)
-
-        query_TNH, key_TKH, value_TKH = self._prepare_query_key_value(qkv, positions)
 
         output_TNH = remat.region(
             self.inner_attention,
@@ -204,6 +216,7 @@ class MuseSparkAttention(GQAttention):
             attention_metadata=attention_metadata,
             scale=self.scaling,
             enable_gqa=self.enable_gqa,
+            **cp_kwargs,
         )
         remat.recompute_needs_tensor(output_TNH)
         if output_gate_TO is not None:

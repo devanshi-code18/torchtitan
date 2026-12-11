@@ -355,6 +355,19 @@ class AllGatherKVVarlen(
             window_size=varlen_metadata.window_size,
         )
 
+    def start_kv_all_gather(
+        self, k_THK: torch.Tensor, v_THV: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Start the forward K/V all-gather without waiting on it.
+
+        For callers that overlap the gather with other work; pass the result to
+        ``forward`` with ``kv_gathered=True``.
+        """
+        k_THK, v_THV = cp_all_gather_tensors(
+            (k_THK, v_THV), reduce_dtype=self.reduce_dtype, async_op=True
+        )
+        return k_THK, v_THV
+
     def forward(
         self,
         q_THK: torch.Tensor,
@@ -362,6 +375,7 @@ class AllGatherKVVarlen(
         v_THV: torch.Tensor,
         *,
         attention_metadata: AllGatherKVVarlenAttentionMetadata,
+        kv_gathered: bool = False,
         **kwargs,
     ) -> torch.Tensor:
         if not isinstance(attention_metadata, AllGatherKVVarlenAttentionMetadata):
@@ -370,10 +384,20 @@ class AllGatherKVVarlen(
                 f"but got {type(attention_metadata).__name__}."
             )
         assert isinstance(self, VarlenInnerAttention)
-        k_THK, v_THV = cp_all_gather_tensors(
-            (k_THK, v_THV),
-            reduce_dtype=self.reduce_dtype,
-        )
+        if kv_gathered:
+            gathered_group = spmd_mesh_group(MeshAxisName.CP)
+            cp_size = 1 if gathered_group is None else gathered_group.size()
+            if k_THK.shape[0] != q_THK.shape[0] * cp_size:
+                raise ValueError(
+                    "kv_gathered=True requires K/V gathered over the CP group: "
+                    f"got {k_THK.shape[0]} K/V tokens for {q_THK.shape[0]} local "
+                    f"queries and CP size {cp_size}."
+                )
+        else:
+            k_THK, v_THV = cp_all_gather_tensors(
+                (k_THK, v_THV),
+                reduce_dtype=self.reduce_dtype,
+            )
 
         left = attention_metadata.window_size[0]
         # A chunk needs at most one document length of earlier keys.
