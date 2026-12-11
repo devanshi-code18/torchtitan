@@ -30,6 +30,40 @@ class _PartialBackwardHooks(NamedTuple):
     after_forward: Callable[[Any], Any]
 
 
+def fsdp_units(
+    root: FSDPModule,
+) -> list[tuple[list[nn.Module], list[nn.Parameter], list[int]]]:
+    """Return the FSDP units under ``root``, in module order.
+
+    Each unit is ``(modules, params, prefetches)``: the modules that share one
+    FSDP state (more than one for ``fully_shard([norm, lm_head])``), the sharded
+    parameters it manages, and the indices of the units its pre-forward hook
+    prefetches (``set_modules_to_forward_prefetch``).
+    """
+    # TODO: Use public APIs for a unit's managed parameters and its forward
+    # prefetch targets (upstream issue not filed yet).
+    states: dict[int, Any] = {}
+    modules: dict[int, list[nn.Module]] = {}
+    for module in cast(nn.Module, root).modules():
+        if isinstance(module, FSDPModule):
+            state = module._get_fsdp_state()
+            states.setdefault(id(state), state)
+            modules.setdefault(id(state), []).append(module)
+    index = {key: i for i, key in enumerate(states)}
+    return [
+        (
+            modules[key],
+            [
+                fsdp_param.sharded_param
+                for group in state._fsdp_param_groups
+                for fsdp_param in group.fsdp_params
+            ],
+            [index[id(target)] for target in state._states_to_forward_prefetch],
+        )
+        for key, state in states.items()
+    ]
+
+
 def complete_fsdp_grouped_forward(module: FSDPModule, output: Any) -> Any:
     """Finish a partial FSDP grouped forward, retaining its output hooks."""
     # TODO: Use public partial-group forward completion for repeated standalone

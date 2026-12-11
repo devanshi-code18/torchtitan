@@ -39,6 +39,8 @@ from .utils import (
 if TYPE_CHECKING:
     from torchtitan.distributed import ParallelismContext
 
+    from .update_overlap import UpdateOverlap
+
 logger = logging.getLogger(__name__)
 
 
@@ -390,6 +392,8 @@ class OptimizersContainer(Optimizer, Stateful, Configurable):
 
     optimizers: list[Optimizer]
     model_parts: list[nn.Module]
+    update_overlap: UpdateOverlap | None = None
+    """Set by ``Optim`` with ``overlap_update_with_forward``."""
 
     @staticmethod
     def _build_param_group(
@@ -536,8 +540,18 @@ class OptimizersContainer(Optimizer, Stateful, Configurable):
 
     def step(self, closure: Callable[[], float] | None = None) -> float | None:
         assert closure is None, "OptimizersContainer does not support closures"
-        for optimizer in self.optimizers:
-            optimizer.step()
+        if self.update_overlap is None:
+            for optimizer in self.optimizers:
+                optimizer.step()
+            return None
+        if self._optimizer_step_post_hooks:
+            # A post-hook would run before the update finishes, e.g. Kimi
+            # K2.7's QK-clip, which rescales parameters.
+            raise ValueError(
+                "overlap_update_with_forward does not support optimizer step "
+                "post-hooks."
+            )
+        self.update_overlap.issue()
         return None
 
     def zero_grad(self, set_to_none: bool = True) -> None:
